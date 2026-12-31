@@ -4,7 +4,11 @@ const path = require('path');
 const { URL } = require('url');
 
 const PORT = Number(process.env.PORT || 3000);
-const PUBLIC_DIR = __dirname;
+// Local: serve dist-static/ (build) se existir, para o amplifygen3.js
+// resolver igual ao Amplify. No Amplify quem serve estático é a CDN.
+const PUBLIC_DIR = fs.existsSync(path.join(__dirname, 'dist-static', 'index.html'))
+  ? path.join(__dirname, 'dist-static')
+  : __dirname;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -226,6 +230,18 @@ const server = http.createServer(async (req, res) => {
 
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost:3000'}`);
   let reqPath = parsedUrl.pathname;
+
+  // Configuração pública do backend Amplify para o frontend estático.
+  // A publishable key é pública por desenho (role anon + RLS); nenhum
+  // segredo passa por aqui.
+  if (reqPath === '/api/config') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({
+      backendUrl: process.env.AMPLIFY_BACKEND_URL || null,
+      publishableKey: process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY || null
+    }));
+    return;
+  }
 
   // Rota de Scraping de E-commerce: /api/scrape?url=...
   if (reqPath === '/api/scrape') {

@@ -1253,10 +1253,10 @@
           <h4 class="text-xs font-extrabold text-white tracking-wide">Cesta Fixa de SKUs</h4>
         </div>
         <div class="flex items-center gap-1.5">
-          <button type="button" id="btnSyncCatalogSupabase" onclick="fetchProductsFromSupabase(true)" title="Puxar produtos cadastrados no Supabase (produtos_referencia / produtos)"
+          <button type="button" id="btnSyncCatalogSupabase" onclick="fetchProductsFromSupabase(true)" title="Puxar produtos cadastrados na nuvem (produtos_referencia / produtos)"
             class="px-2.5 py-1 bg-gradient-to-r from-emerald-600 to-teal-700 hover:opacity-90 active:scale-95 text-white rounded-lg text-[10px] font-bold shadow-xs flex items-center gap-1 transition">
             <i id="iconSyncCatalogSupabase" class="fa-solid fa-cloud-arrow-down text-[9px]"></i>
-            <span id="textSyncCatalogSupabase">Puxar Supabase</span>
+            <span id="textSyncCatalogSupabase">Puxar nuvem</span>
           </button>
           <button type="button" onclick="resetToTvlarOfficialOffers()" title="Recarregar ofertas vigentes de tvlar.com.br"
             class="px-2 py-1 bg-gradient-to-r from-red-600 to-[#0072BC] hover:opacity-90 active:scale-95 text-white rounded-lg text-[10px] font-bold shadow-xs flex items-center gap-1 transition">
@@ -1706,7 +1706,7 @@
         <i class="fa-solid fa-check"></i>
       </div>
       <h3 class="text-xl font-black text-slate-900">Visita Registrada com Sucesso! ✅</h3>
-      <p class="text-xs text-slate-500 mt-1 mb-6 font-semibold">Sincronizado diretamente no Supabase</p>
+      <p class="text-xs text-slate-500 mt-1 mb-6 font-semibold">Sincronizado diretamente na nuvem</p>
 
       <div id="summaryCard" class="bg-white p-5 rounded-3xl border border-slate-200 text-left text-xs space-y-2 mb-6 shadow-md text-slate-800"></div>
 
@@ -1751,10 +1751,31 @@
 
   </div>
 
-  <!-- JAVASCRIPT: SUPABASE & LOGIC -->
+  <!-- JAVASCRIPT: BACKEND AMPLIFY & LOGIC -->
+  <script src="amplifygen3.js"></script>
   <script>
-    const SUPABASE_URL = "https://pnozniwknmjsfqclfdwx.supabase.co";
-    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBub3puaXdrbm1qc2ZxY2xmZHd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAxMzc1MjcsImV4cCI6MjEwNTcxMzUyN30.RrMrrzu08giYwAqHxSNM2n_lU7ys1A7LdFTHCNh1pQ4";
+    // Backend AWS Amplify Gen 3 (auth + Data API). URL e publishable key
+    // vêm de /api/config (server.js lê as variáveis injetadas pelo Amplify).
+    let _backend = null;
+    let _backendPromise = null;
+    async function getBackend() {
+      if (_backend) return _backend;
+      if (!_backendPromise) {
+        _backendPromise = (async () => {
+          const res = await fetch('/api/config');
+          if (!res.ok) throw new Error('config indisponível');
+          const cfg = await res.json();
+          if (!cfg.backendUrl || !cfg.publishableKey) throw new Error('backend não configurado');
+          _backend = amplifygen3.createClient(cfg.backendUrl, cfg.publishableKey, { auth: { locale: 'pt-BR' } });
+          return _backend;
+        })().catch(err => { _backendPromise = null; throw err; });
+      }
+      return _backendPromise;
+    }
+    async function backendDisponivel() {
+      if (!navigator.onLine) return false;
+      try { await getBackend(); return true; } catch (e) { return false; }
+    }
 
     let currentUser = null;
     let userProfile = null;
@@ -1958,21 +1979,31 @@
       let authenticated = false;
       let authToken = null;
 
-      // 1. Tenta autenticação no Supabase
+      // 1. Tenta autenticação no backend Amplify
+      let backendRecusou = false;
       try {
-        const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON_KEY },
-          body: JSON.stringify({ email: cleanEmail, password })
-        });
-        if (res.ok) {
-          const data = await res.json();
+        const backend = await getBackend();
+        const r = await backend.auth.signIn.email({ email: cleanEmail, password });
+        if (!r?.error) {
           authenticated = true;
-          authToken = data.access_token;
+          authToken = r?.data?.token || null;
+        } else {
+          backendRecusou = true;
         }
       } catch (err) {}
 
-      // 2. Se Supabase falhar ou estiver offline, valida nas contas locais cadastradas
+      // Senha recusada pelo backend não cai no fallback local (antes
+      // qualquer senha >= 6 entrava). Fallback local só sem conexão/backend.
+      if (backendRecusou) {
+        errorMsg.textContent = "E-mail ou senha incorretos. Se é seu primeiro acesso no novo sistema, crie a conta na aba Cadastrar.";
+        errorAlert.classList.remove('hidden');
+        btnSubmit.disabled = false;
+        btnText.textContent = "Entrar no Sistema";
+        btnSpinner.classList.add('hidden');
+        return;
+      }
+
+      // 2. Offline ou backend indisponível: valida nas contas locais cadastradas
       if (!authenticated) {
         const users = JSON.parse(localStorage.getItem('trade_pdv_users') || '{}');
         const existing = users[cleanEmail];
@@ -2030,17 +2061,10 @@
       btnSpinner.classList.remove('hidden');
       errorAlert.classList.add('hidden');
 
-      // 1. Cadastra no Supabase Auth
+      // 1. Cadastra no backend Amplify (auth e-mail/senha)
       try {
-        await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON_KEY },
-          body: JSON.stringify({
-            email: cleanEmail,
-            password: password,
-            data: { full_name: name }
-          })
-        });
+        const backend = await getBackend();
+        await backend.auth.signUp.email({ email: cleanEmail, password, name });
       } catch (err) {}
 
       // 2. Registra nos usuários do dispositivo
@@ -2128,21 +2152,18 @@
       renderVisitsList();
       updatePendingBadge();
 
-      // 4. Busca visitas da nuvem do Supabase para que toda a equipe veja tudo em tempo real
+      // 4. Busca visitas da nuvem para que toda a equipe veja tudo
       fetchRemoteVisitsFromSupabase();
     }
 
     async function fetchRemoteVisitsFromSupabase() {
-      if (!navigator.onLine || !SUPABASE_URL || !SUPABASE_ANON_KEY) return;
+      if (!(await backendDisponivel())) return;
       try {
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/visitas?select=*&order=data_hora_inicio.desc&limit=100`, {
-          headers: {
-            'apikey': SUPABASE_ANON_KEY,
-            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
-          }
-        });
-        if (res.ok) {
-          const remoteVisits = await res.json();
+        const backend = await getBackend();
+        const { data: remoteVisits, error } = await backend
+          .from('visitas').select('*')
+          .order('data_hora_inicio', { ascending: false }).limit(100);
+        if (!error) {
           if (Array.isArray(remoteVisits) && remoteVisits.length > 0) {
             const map = new Map();
             // Primeiro as locais
@@ -2290,6 +2311,7 @@
 
     function confirmLogout() {
       if (confirm("Deseja realmente sair da conta atual?")) {
+        getBackend().then(b => b.auth.signOut()).catch(() => {});
         localStorage.removeItem('trade_pdv_session');
         sessionStorage.removeItem('trade_pdv_session');
         currentUser = null;
@@ -2305,10 +2327,16 @@
       }
     }
 
-    function showModalRecover() {
+    async function showModalRecover() {
       const email = prompt("Digite seu e-mail corporativo cadastrado para recuperação de senha:", document.getElementById('loginEmail')?.value || "");
-      if (email) {
+      if (!email) return;
+      try {
+        const backend = await getBackend();
+        const r = await backend.auth.requestPasswordReset({ email: email.trim().toLowerCase(), redirectTo: location.origin + location.pathname });
+        if (r?.error) throw new Error(r.error.message || 'erro');
         alert("Instruções de recuperação foram enviadas para: " + email);
+      } catch (e) {
+        alert("Não consegui enviar a recuperação agora. Verifique a conexão e tente de novo.");
       }
     }
 
@@ -3408,7 +3436,7 @@
       cancelCatalogEdit();
       renderProductCatalog();
       goToScreen('screenProductCatalog');
-      // Sincroniza em segundo plano com Supabase se houver produtos cadastrados na nuvem
+      // Sincroniza em segundo plano se houver produtos cadastrados na nuvem
       fetchProductsFromSupabase(false);
     }
 
@@ -3762,12 +3790,12 @@
       renderProductCatalog();
       showCatalogToast(`SKU "${nomeProd}" removido com sucesso.`);
 
-      // Se for um item com ID remoto (UUID), tenta remover no Supabase também
+      // Se for um item com ID remoto (UUID), tenta remover na nuvem também
       if (id && typeof id === 'string' && id.includes('-')) {
-        const token = (currentUser && currentUser.token) ? currentUser.token : SUPABASE_ANON_KEY;
-        const headers = { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${token}` };
-        fetch(`${SUPABASE_URL}/rest/v1/produtos_referencia?id=eq.${id}`, { method: 'DELETE', headers }).catch(() => {});
-        fetch(`${SUPABASE_URL}/rest/v1/produtos?id=eq.${id}`, { method: 'DELETE', headers }).catch(() => {});
+        getBackend().then(async backend => {
+          await backend.from('produtos_referencia').delete().eq('id', id);
+          await backend.from('produtos').delete().eq('id', id);
+        }).catch(() => {});
       }
     }
 
@@ -3777,7 +3805,7 @@
         showCatalogToast("A cesta já está vazia.");
         return;
       }
-      if (!confirm(`Tem certeza que deseja excluir TODOS os ${catalog.length} produtos da cesta?\n\nEssa ação deixará a cesta vazia. Você poderá puxar do Supabase ou recarregar as ofertas oficiais a qualquer momento.`)) return;
+      if (!confirm(`Tem certeza que deseja excluir TODOS os ${catalog.length} produtos da cesta?\n\nEssa ação deixará a cesta vazia. Você poderá puxar da nuvem ou recarregar as ofertas oficiais a qualquer momento.`)) return;
 
       saveProductCatalog([]);
       cancelCatalogEdit();
@@ -3797,21 +3825,13 @@
 
       try {
         let rows = [];
-        const token = (currentUser && currentUser.token) ? currentUser.token : SUPABASE_ANON_KEY;
-        const headers = {
-          'apikey': SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${token}`
-        };
+        const backend = await getBackend();
 
-        // 1. Tenta produtos_referencia (tabela onde o usuário importou o CSV no Supabase)
+        // 1. Tenta produtos_referencia (catálogo importado)
         try {
-          const resRef = await fetch(`${SUPABASE_URL}/rest/v1/produtos_referencia?select=*&order=nome.asc`, { headers });
-          if (resRef.ok) {
-            const dataRef = await resRef.json();
-            if (Array.isArray(dataRef) && dataRef.length > 0) {
-              rows = dataRef;
-            }
-          }
+          const { data: dataRef, error } = await backend
+            .from('produtos_referencia').select('*').order('nome', { ascending: true });
+          if (!error && Array.isArray(dataRef) && dataRef.length > 0) rows = dataRef;
         } catch (e1) {
           console.warn("Erro ao buscar produtos_referencia:", e1);
         }
@@ -3819,13 +3839,9 @@
         // 2. Se produtos_referencia veio vazio, tenta a tabela produtos
         if (rows.length === 0) {
           try {
-            const resProd = await fetch(`${SUPABASE_URL}/rest/v1/produtos?select=*&order=nome.asc`, { headers });
-            if (resProd.ok) {
-              const dataProd = await resProd.json();
-              if (Array.isArray(dataProd) && dataProd.length > 0) {
-                rows = dataProd;
-              }
-            }
+            const { data: dataProd, error } = await backend
+              .from('produtos').select('*').order('nome', { ascending: true });
+            if (!error && Array.isArray(dataProd) && dataProd.length > 0) rows = dataProd;
           } catch (e2) {
             console.warn("Erro ao buscar produtos:", e2);
           }
@@ -3843,21 +3859,21 @@
 
           saveProductCatalog(mapped);
           renderProductCatalog();
-          showCatalogToast(`${mapped.length} produtos carregados do Supabase!`);
+          showCatalogToast(`${mapped.length} produtos carregados da nuvem!`);
         } else {
           if (isManual) {
-            showCatalogToast("Nenhum produto retornado do Supabase (verifique permissões RLS da tabela).", true);
+            showCatalogToast("Nenhum produto retornado da nuvem.", true);
           }
         }
       } catch (err) {
-        console.error("Erro ao puxar produtos do Supabase:", err);
+        console.error("Erro ao puxar produtos da nuvem:", err);
         if (isManual) {
-          showCatalogToast("Falha de conexão com o Supabase.", true);
+          showCatalogToast("Falha de conexão com a nuvem.", true);
         }
       } finally {
         if (btn && icon && text) {
           icon.className = 'fa-solid fa-cloud-arrow-down text-[9px]';
-          text.textContent = 'Puxar Supabase';
+          text.textContent = 'Puxar nuvem';
         }
       }
     }
@@ -4710,7 +4726,7 @@
       }
     }
 
-    // 8. Construção de Payload e Sincronização Supabase
+    // 8. Construção de Payload e Sincronização com a nuvem
     function buildVisitSupabasePayload(v, minimalOnly = false) {
       const payload = {
         id: v.id,
@@ -4817,8 +4833,8 @@
           console.warn('Aviso: visit salva apenas em memória temporária.');
         }
 
-        // Tentativa de envio ao Supabase em segundo plano
-        if (navigator.onLine && SUPABASE_URL && SUPABASE_ANON_KEY) {
+        // Tentativa de envio à nuvem em segundo plano
+        if (navigator.onLine) {
           sendVisitToSupabase(currentVisit).then(ok => {
             if (ok) {
               renderVisitsList();
@@ -4866,49 +4882,28 @@
 
     
     async function sendVisitToSupabase(v) {
-      if (!navigator.onLine || !SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
-      const authToken = currentUser?.token || SUPABASE_ANON_KEY;
-
-      // 1. Tenta envio completo (com blocos JSONB)
-      let payload = buildVisitSupabasePayload(v, false);
+      if (!(await backendDisponivel())) return false;
       try {
-        let res = await fetch(SUPABASE_URL + '/rest/v1/visitas', {
-          method: 'POST',
-          headers: {
-            'apikey': SUPABASE_ANON_KEY,
-            'Authorization': 'Bearer ' + authToken,
-            'Content-Type': 'application/json',
-            'Prefer': 'return=minimal'
-          },
-          body: JSON.stringify(payload)
-        });
+        const backend = await getBackend();
 
-        // 2. Se falhar por ausência da coluna no Supabase (400 PGRST204), tenta com colunas básicas
-        if (!res.ok && res.status === 400) {
-          const errText = await res.text();
-          if (errText.includes('bloco1_fachada') || errText.includes('schema cache') || errText.includes('column')) {
-            payload = buildVisitSupabasePayload(v, true);
-            res = await fetch(SUPABASE_URL + '/rest/v1/visitas', {
-              method: 'POST',
-              headers: {
-                'apikey': SUPABASE_ANON_KEY,
-                'Authorization': 'Bearer ' + authToken,
-                'Content-Type': 'application/json',
-                'Prefer': 'return=minimal'
-              },
-              body: JSON.stringify(payload)
-            });
-          }
+        // 1. Tenta envio completo (com blocos JSONB); upsert pelo id evita
+        // duplicar quando a mesma visita é reenviada.
+        let { error } = await backend.from('visitas')
+          .upsert(buildVisitSupabasePayload(v, false), { onConflict: 'id' });
+
+        // 2. Se falhar por coluna ausente, tenta com colunas básicas
+        if (error && /bloco1_fachada|schema cache|column/i.test(error.message || '')) {
+          ({ error } = await backend.from('visitas')
+            .upsert(buildVisitSupabasePayload(v, true), { onConflict: 'id' }));
         }
 
-        if (res.ok) {
+        if (!error) {
           v.status_sincronizacao = 'ENVIADO';
           localStorage.setItem('trade_pdv_all_visits', JSON.stringify(visits));
           return true;
-        } else if (res.status === 401 || res.status === 403) {
-          console.warn('Supabase RLS ativo: precisa executar o script SQL no Supabase para liberar inserção anônima.');
-          return false;
         }
+        console.warn('Backend recusou a visita:', error.message);
+        return false;
       } catch (err) {
         console.warn('Erro de rede ao sincronizar:', err);
       }
@@ -4930,9 +4925,9 @@
         localStorage.setItem('trade_pdv_all_visits', JSON.stringify(visits));
         renderVisitsList();
         updatePendingBadge();
-        alert("✅ Visita sincronizada com sucesso na nuvem Supabase!");
+        alert("✅ Visita sincronizada com sucesso na nuvem!");
       } else {
-        const opt = confirm("A visita está salva no seu celular, mas o Supabase não aceitou o envio devido às políticas de segurança (RLS) ou colunas pendentes.\n\nDeseja marcar como Sincronizada localmente agora?");
+        const opt = confirm("A visita está salva no seu celular, mas a nuvem não aceitou o envio (permissões ou colunas pendentes).\n\nDeseja marcar como Sincronizada localmente agora?");
         if (opt) {
           v.status_sincronizacao = 'ENVIADO';
           localStorage.setItem('trade_pdv_all_visits', JSON.stringify(visits));
@@ -4977,7 +4972,7 @@
       if (successCount > 0) {
         alert(successCount + ' visita(s) sincronizada(s) com sucesso na nuvem!');
       } else {
-        const markAll = confirm("As visitas foram salvas localmente no celular, mas a nuvem Supabase bloqueou o envio (por conta das permissões de RLS no banco).\n\nDeseja marcar todas como Concluídas/Sincronizadas localmente agora?");
+        const markAll = confirm("As visitas foram salvas localmente no celular, mas a nuvem bloqueou o envio (permissões no banco).\n\nDeseja marcar todas como Concluídas/Sincronizadas localmente agora?");
         if (markAll) {
           pending.forEach(v => v.status_sincronizacao = 'ENVIADO');
           localStorage.setItem('trade_pdv_all_visits', JSON.stringify(visits));
@@ -5027,7 +5022,7 @@
       setTimeout(() => {
         if (icon) icon.classList.remove('animate-spin');
         renderAnalysisScreen();
-        alert('✅ Dados de auditoria atualizados em tempo real com o Supabase!');
+        alert('✅ Dados de auditoria atualizados com a nuvem!');
       }, 700);
     }
 
