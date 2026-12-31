@@ -15,3 +15,7 @@ $RECYCLE.BIN/
 node_modules/
 dist/
 build/
+
+# Amplify
+.amplify/
+dist-static/

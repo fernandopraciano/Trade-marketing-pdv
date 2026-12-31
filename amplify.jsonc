@@ -5,8 +5,16 @@
     "preview": {}
   },
   "deploy": {
-    "install": "npm install --no-save @aws-amplifygen3/adapter-nodejs",
-    "build": "mkdir -p dist-static && cp index.html manifest.json sw.js app-icon.jpg apple-touch-icon.png icon-192.png icon-512.png tradefy-icon.png dist-static/ && cp -r assets dist-static/ && npx @aws-amplifygen3/adapter-nodejs build --entrypoint server.js --route /api --static-dir dist-static",
+    "install": "npm install --no-save @aws-amplifygen3/adapter-nodejs @aws-amplifygen3/backend-client-js",
+    "build": "mkdir -p dist-static && cp index.html manifest.json sw.js app-icon.jpg apple-touch-icon.png icon-192.png icon-512.png tradefy-icon.png dist-static/ && cp -r assets dist-static/ && cp node_modules/@aws-amplifygen3/backend-client-js/dist/umd/amplifygen3.js dist-static/ && npx @aws-amplifygen3/adapter-nodejs build --entrypoint server.js --route /api --static-dir dist-static",
     "output_directory": ".amplify"
+  },
+  "backend": {
+    "auth": {
+      "appName": "Tradefy PDV",
+      "emailAndPassword": {
+        "enabled": true
+      }
+    }
   }
 }
