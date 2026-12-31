@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { URL } = require('url');
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = __dirname;
 
 const MIME_TYPES = {
@@ -344,6 +344,6 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.HOST || '0.0.0.0', () => {
   console.log(`Servidor PWA TVLar ativo em http://localhost:${PORT}`);
 });
